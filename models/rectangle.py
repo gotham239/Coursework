@@ -117,6 +117,10 @@ class Rectangle(Body):
         self._interior_points = points
         return list(self._interior_points)
 
+    def get_boundary_points(self) -> list[MaterialPoint]:
+        """Возвращает граничные точки в порядке обхода периметра (удобно для отрисовки контура)."""
+        return list(self._boundary_points)
+
     def get_points(self) -> list[MaterialPoint]:
         """Возвращает полный список материальных точек прямоугольника (граница + внутренние)."""
         return [*self._boundary_points, *self._interior_points]
