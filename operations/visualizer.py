@@ -15,6 +15,9 @@ from models.body import Body
 from models.trajectory import Trajectory
 from operations.streamlines import StreamlineCalculator
 
+AXIS_X1 = "$x_1$"
+AXIS_X2 = "$x_2$"
+
 
 class Visualizer:
     """Строит и сохраняет графики результатов моделирования в каталог figures/."""
@@ -27,9 +30,19 @@ class Visualizer:
     def _save(self, fig: plt.Figure, filename: str) -> str:
         """Сохраняет рисунок в каталог вывода и закрывает его."""
         path = os.path.join(self.output_dir, filename)
-        fig.savefig(path, dpi=150)
+        fig.savefig(path, dpi=150, bbox_inches="tight", facecolor="white")
         plt.close(fig)
         return path
+
+    @staticmethod
+    def _style_axes(ax: plt.Axes, x1_bounds, x2_bounds) -> None:
+        """Единое оформление осей: пределы, равный масштаб, сетка и подписи."""
+        ax.set_xlim(*x1_bounds)
+        ax.set_ylim(*x2_bounds)
+        ax.set_aspect("equal", adjustable="box")
+        ax.grid(True, linestyle=":", linewidth=0.7, alpha=0.7)
+        ax.set_xlabel(AXIS_X1)
+        ax.set_ylabel(AXIS_X2)
 
     @staticmethod
     def _boundary_loop(
@@ -52,21 +65,24 @@ class Visualizer:
         """Строит траектории точек, начальную и деформированную формы тела."""
         t0 = trajectories[0].times[0]
         t1 = trajectories[0].times[-1]
-        fig, ax = plt.subplots(figsize=(9, 5))
+        corner_ids = {p.id for p in initial_body.boundary_points if p.label and
+                      p.label in ("bottom_left", "bottom_right", "top_right", "top_left")}
+        fig, ax = plt.subplots(figsize=(10, 5.5), constrained_layout=True)
         for tr in trajectories:
-            ax.plot(tr.x1, tr.x2, color="gray", lw=0.6)
-        for t, color in ((t0, "tab:blue"), (t1, "tab:red")):
+            if tr.point.id not in corner_ids:
+                ax.plot(tr.x1, tr.x2, color="0.65", lw=0.5, zorder=1)
+        for tr in trajectories:
+            if tr.point.id in corner_ids:
+                ax.plot(tr.x1, tr.x2, color="tab:green", lw=1.8, zorder=2)
+        ax.plot([], [], color="0.65", lw=1.2, label="траектории точек")
+        ax.plot([], [], color="tab:green", lw=1.8, label="траектории вершин")
+        for t, color, ls in ((t0, "tab:blue", "-"), (0.6, "tab:orange", "--"), (t1, "tab:red", "-")):
             loop = self._boundary_loop(initial_body, trajectories, t)
-            ax.plot(loop[:, 0], loop[:, 1], color=color, lw=2, label=f"t = {t:g}")
-        ax.set_xlabel("x1")
-        ax.set_ylabel("x2")
-        ax.set_title("Траектории точек и форма тела")
-        if x1_bounds:
-            ax.set_xlim(*x1_bounds)
-        if x2_bounds:
-            ax.set_ylim(*x2_bounds)
-        ax.set_aspect("equal")
-        ax.legend()
+            ax.plot(loop[:, 0], loop[:, 1], color=color, ls=ls, lw=2.2, zorder=3,
+                    label=f"форма тела, $t = {t:g}$")
+        ax.set_title("Траектории материальных точек и деформация тела")
+        self._style_axes(ax, x1_bounds or ax.get_xlim(), x2_bounds or ax.get_ylim())
+        ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=True)
         return self._save(fig, filename)
 
     def plot_velocity_and_streamlines(
@@ -82,21 +98,26 @@ class Visualizer:
         """Для каждого t строит слева quiver, справа streamplot (общая область и масштаб)."""
         paths = []
         for t in times:
-            x1, x2, v1, v2 = calculator.compute_field_on_grid(t, x1_bounds, x2_bounds, 20)
-            fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(12, 5))
-            ax_l.quiver(x1, x2, v1, v2)
-            ax_r.streamplot(x1, x2, v1, v2, color="tab:blue")
-            ax_l.set_title(f"Поле скоростей, t = {t:g}")
-            ax_r.set_title(f"Линии тока, t = {t:g}")
+            x1, x2, v1, v2 = calculator.compute_field_on_grid(t, x1_bounds, x2_bounds, 18)
+            fig, (ax_l, ax_r) = plt.subplots(
+                1, 2, figsize=(13, 4.8), sharex=True, sharey=True, constrained_layout=True
+            )
+            speed = np.hypot(v1, v2)
+            ax_l.quiver(x1, x2, v1, v2, speed, cmap="viridis", pivot="mid")
+            strm = ax_r.streamplot(x1, x2, v1, v2, color=speed, cmap="viridis",
+                                   density=1.3, linewidth=1.1, arrowsize=1.1)
+            fig.colorbar(strm.lines, ax=[ax_l, ax_r], shrink=0.85, pad=0.02,
+                         label="модуль скорости $|v|$")
+            ax_l.set_title(f"Поле скоростей, $t = {t:g}$")
+            ax_r.set_title(f"Линии тока, $t = {t:g}$")
             for ax in (ax_l, ax_r):
                 if body is not None and trajectories is not None:
                     loop = self._boundary_loop(body, trajectories, t)
-                    ax.plot(loop[:, 0], loop[:, 1], color="tab:red", lw=2)
-                ax.set_xlim(*x1_bounds)
-                ax.set_ylim(*x2_bounds)
-                ax.set_xlabel("x1")
-                ax.set_ylabel("x2")
-                ax.set_aspect("equal")
+                    ax.plot(loop[:, 0], loop[:, 1], color="tab:red", lw=2.2,
+                            label="форма тела")
+                self._style_axes(ax, x1_bounds, x2_bounds)
+            ax_r.set_ylabel("")
+            ax_l.legend(loc="upper left", fontsize=9, framealpha=0.9)
             paths.append(self._save(fig, f"{filename_prefix}_t{t:g}.png"))
         return paths
 
@@ -114,13 +135,15 @@ class Visualizer:
         sx, sy = calculator.compute_streamline_through_point(
             t_compare, pos, x1_bounds, x2_bounds
         )
-        fig, ax = plt.subplots(figsize=(9, 5))
-        ax.plot(trajectory.x1, trajectory.x2, color="tab:red", lw=2, label="траектория")
-        ax.plot(sx, sy, "--", color="tab:blue", label=f"линия тока, t = {t_compare:g}")
-        ax.plot(*pos, "ko", label="положение точки")
-        ax.set_xlabel("x1")
-        ax.set_ylabel("x2")
-        ax.set_title("Траектория и линия тока")
-        ax.set_aspect("equal")
-        ax.legend()
+        fig, ax = plt.subplots(figsize=(9, 5.5), constrained_layout=True)
+        ax.plot(sx, sy, "--", color="tab:blue", lw=1.8,
+                label=f"линия тока при $t = {t_compare:g}$")
+        ax.plot(trajectory.x1, trajectory.x2, color="tab:red", lw=2.4,
+                label=f"траектория, $t \\in [{trajectory.times[0]:g};\\,{trajectory.times[-1]:g}]$")
+        ax.plot(*trajectory.start_position(), "s", color="tab:green", ms=7,
+                label="начало ($t = 0$)")
+        ax.plot(*pos, "o", color="black", ms=7, label=f"точка при $t = {t_compare:g}$")
+        ax.set_title("Траектория угловой точки и линия тока через неё")
+        self._style_axes(ax, x1_bounds, x2_bounds)
+        ax.legend(loc="lower right", frameon=True)
         return self._save(fig, filename)
